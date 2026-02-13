@@ -1,0 +1,466 @@
+Project: WELCOME TO DUBBING WORLD
+Multi‑Character AI Dubbing (Local CPU, Web UI)
+
+1. Project Overview
+Goal:
+Build a local‑first web application that:
+
+a.Takes a script (text or audio) in any language.
+b.Uses AI to:
+1.Understand the dialogue,
+2.Detect characters and their lines,
+3.Translate all speech into clear English.
+c.Lets the user:
+1.Provide/record a voice sample for each character,
+2.Choose a target dubbing language (Hindi, English, Spanish, German, Telugu, Tamil, etc.),
+3.Dub line‑by‑line with preview + regenerate per line.
+d.Merges all accepted lines into a single MP3 with consistent character voices and short pauses.
+e.Plays a welcome message (“Welcome to dubbing world”) when the web UI loads.
+Runs on a Windows machine, CPU‑only.
+
+2. High‑Level Architecture
+Pipeline:
+
+Script Input (Frontend):
+
+Text script (any language) or audio script upload.
+Sent to backend via /ai_process_script (text or audio).
+AI Script Analysis (Backend):
+
+If audio: Whisper → raw text.
+Gemini model:
+Detects characters.
+Splits speech into ordered lines.
+Produces structured JSON:
+{}JSON:
+
+{
+  "characters": [{ "id": "kamal", "name": "Kamal" }, ...],
+  "lines": [
+    {
+      "character_id": "kamal",
+      "character_name": "Kamal",
+      "text_en": "Hey Twinkle, how are you?"
+    },
+    ...
+  ]
+}
+
+3.Character Voices (Frontend + Backend):
+
+For each character, user:
+Uploads an audio file, or
+Records via microphone.
+Backend saves per‑character voice as:
+data/voices/characters/<slug>_current.*.
+Line‑by‑line Dubbing (Frontend + Backend):
+
+User chooses target language (e.g. hi, es).
+For each line:
+Frontend calls /tts_line with:
+Scene ID
+Line index
+Character name
+English text
+Target language
+Backend:
+Gemini translates English → target language (e.g. “How are you?” → “आप कैसे हो”).
+Cleans obvious repetitions.
+XTTS generates MP3 with character’s voice & target language.
+pydub speeds up slightly & normalizes loudness.
+Frontend:
+Plays the line.
+User can Accept or Regenerate.
+Merge & Export:
+
+After all lines accepted:
+Frontend calls /merge_scene.
+Backend:
+Collects line_XX_<slug>.mp3 for scene.
+Merges in order with short silences between.
+Returns final <scene_id>_final.mp3.
+Welcome Audio:
+
+On page load, frontend calls /welcome_audio.
+Backend:
+If not generated:
+Picks global or first character voice.
+XTTS generates “Welcome to dubbing world”.
+Saves once as welcome_to_dubbing_world.mp3.
+Returns MP3 to play.
+3. Tech Stack
+Language: Python 3.10 (CPU‑only environment)
+Backend Framework: Flask
+AI / Audio:
+XTTS v2 (Coqui) via TTS library (voice cloning, multilingual TTS)
+Whisper (OpenAI) via openai-whisper (speech‑to‑text)
+Gemini API via google-generativeai (LLM for script understanding & translation)
+Audio Processing:
+pydub + ffmpeg (format conversion, merge, normalization, speed adjust)
+Frontend:
+Pure HTML/CSS/JavaScript
+No build tools required
+OS / Runtime:
+Windows 10/11
+CPU‑only (no GPU)
+4. Codebase Layout
+Recommended structure:
+
+{}text:
+
+ai-dialogue-dubbing/
+├─ backend/
+│  ├─ app.py                # Flask app (API + routing)
+│  └─ templates/
+│     └─ index.html         # Main UI (wizard)
+│
+├─ core/
+│  └─ tts_engine.py         # XTTS wrapper (CPU, WAV→MP3)
+│
+├─ data/
+│  ├─ voices/
+│  │  ├─ my_sample.mp3      # default global voice (optional)
+│  │  └─ characters/
+│  │     └─ <slug>_current.* # per-character voices
+│  │
+│  ├─ scripts/              # uploaded script audio, etc.
+│  └─ output/
+│     └─ dubbed/
+│        ├─ scenes/         # per-scene line_* and merged files
+│        └─ welcome/        # welcome_to_dubbing_world.mp3
+│
+├─ venv/                    # Python virtual environment
+└─ requirements.txt
+
+5. Team Roles (4 Members)
+We’ll assume four roles:
+
+Member A – Backend & API Lead
+Member B – AI & Audio Pipeline Lead
+Member C – Frontend & UX Lead
+Member D – QA, Performance 
+Each member has primary responsibilities but they should still coordinate closely.
+
+Member A – Backend & API Lead
+Primary focus: Flask app, routing, data flow, configuration, error handling.
+
+Key responsibilities:
+
+Flask Application Structure
+
+Own backend/app.py overall structure:
+Route definitions:
+/ (serves index.html)
+/ai_process_script
+/set_character_voice
+/characters
+/tts_line
+/merge_scene
+/set_voice and /tts (global, optional)
+/welcome_audio
+Ensure consistent JSON formats and HTTP status codes.
+Request/Response Design
+
+Define and document payloads, e.g.:
+
+{}JSON:
+
+// /ai_process_script response
+{
+  "characters": [{ "id": "kamal", "name": "Kamal" }, ...],
+  "lines": [
+    {
+      "character_id": "kamal",
+      "character_name": "Kamal",
+      "text_en": "Hey Twinkle, how are you?"
+    }
+  ]
+}
+
+Define error formats:
+
+{}JSON:
+
+{ "error": "message here", "model": "models/gemini-2.5-flash" }
+
+File Management & Paths
+
+Implement helpers & logic for:
+Creating and cleaning scene folders: data/output/dubbed/scenes/<scene_id>/.
+Naming line files: line_XX_<character_slug>.mp3.
+Welcome folder & file.
+Ensure no hardcoded absolute paths; use pathlib.Path only.
+Config & Secrets
+
+Manage reading GEMINI_API_KEY from environment.
+Provide sample .env or documentation for setting env vars.
+Handle Gemini model autoselection & logging any configuration errors.
+Error Handling & Logging
+
+Catch exceptions from Whisper, Gemini, XTTS, pydub.
+Return useful error messages to the frontend (without full stack traces).
+Log enough details in the terminal for debugging.
+Team Interfaces
+
+Document backend routes & expected request/response for:
+Member B (TTS & translation modules)
+Member C (frontend JS calls)
+Create basic Postman/Insomnia collection or curl examples.
+Deliverables:
+
+backend/app.py with all routes stable
+API documentation (README/API section)
+Local run instructions (Windows, venv, etc.)
+Member B – AI & Audio Pipeline Lead
+Primary focus: Whisper + Gemini + XTTS + pydub; quality of audio and translation, no repetition.
+
+Key responsibilities:
+
+XTTS Engine (core/tts_engine.py)
+
+Ensure:
+Model loaded with gpu=False.
+Voice sample conversion: MP3/WAV → mono 16k WAV.
+synthesize(text, voice_sample, output_path, language):
+Supports .wav and .mp3.
+Always generates WAV first, then converts to MP3.
+Test with multiple languages (en, hi, es, de, te, ta).
+Whisper Integration
+
+Configure Whisper CPU model (base) in app.py:
+stt_model = whisper.load_model("base", device="cpu").
+Write transcription endpoints:
+For /ai_process_script (audio path): transcribe → raw_text.
+For /transcribe (optional).
+Validate for different accents; handle long audios by documenting constraints.
+Gemini Integration
+
+Script understanding (/ai_process_script):
+Design prompt to:
+Detect characters and lines.
+Output strictly valid JSON.
+Parse Gemini output robustly.
+Line translation (translate_text_to_language):
+Translate single English lines → target language.
+Add strong instructions not to repeat phrases.
+Post‑filter translation with remove_simple_repetition.
+Audio Quality (pydub)
+
+Implement:
+normalize_mp3:
+Slight speed‑up (e.g. 1.15x).
+Normalized loudness (around ‑4 dBFS).
+Ensure per‑line normalization is applied after XTTS.
+Merge logic:
+400 ms silence between lines for clarity.
+Final export at 192 kbps.
+Voice Sample Handling
+
+Define voice sample expectations:
+Length (10–30s recommended).
+Format (mp3 or wav).
+Clean, minimal background noise.
+Document best practices for good cloning quality.
+Deliverables:
+
+core/tts_engine.py stable
+AI helper functions in app.py:
+ai_process_script_route
+translate_text_to_language
+remove_simple_repetition
+normalize_mp3
+Verified sample scripts for each language, with no unwanted repetitions.
+Member C – Frontend & UX Lead
+Primary focus: index.html UI, user flow, line‑by‑line UX, welcome audio behavior.
+
+Key responsibilities:
+
+Page Layout & Branding
+
+Set main heading:
+
+{}HTML:
+
+<h1>WELCOME&nbsp;&nbsp;&nbsp;TO&nbsp;&nbsp;&nbsp;DUBBING&nbsp;&nbsp;&nbsp;WORLD</h1>
+
+Simple, clean layout with 4 sections:
+
+Step 1: Script (text/audio)
+Step 2: Characters & voice samples
+Step 3: Dialogue lines
+Step 4: Dubbing & final MP3
+Script Input & AI Analysis (Step 1)
+
+UI elements:
+Textarea #textScriptInput
+File input #audioScriptInput
+Button #analyzeScriptBtn
+Status #aiStatus
+JS logic:
+Send form data to /ai_process_script.
+Handle loading state and error messages.
+Store characters and lines in JS state.
+Characters & Voices (Step 2)
+
+UI:
+Dynamic blocks per character with:
+Upload input + “Upload” button.
+“Record voice sample” button.
+Status text.
+JS:
+/set_character_voice calls (upload/record).
+Microphone access & MediaRecorder integration.
+Dialogue Lines Editor (Step 3)
+
+Table with rows:
+Index
+Character selector (dropdown)
+Editable text area for English lines
+Keep sceneLines up to date as user edits.
+Line‑by‑Line Dubbing Flow (Step 4)
+
+UI:
+Language dropdown #languageSelect.
+Buttons: #startLineDubbingBtn, #mergeSceneBtn.
+Preview audio #linePreviewAudio.
+Line info text.
+Buttons: #acceptLineBtn, #regenLineBtn.
+JS state & behavior:
+Generate scene_id = Date.now().toString().
+Iterate lines:
+POST to /tts_line for each (character, text_en, language, scene_id, line_index).
+Play returned MP3 in linePreviewAudio.
+On Accept: mark line as done, move to next.
+On Regenerate: re‑request same line.
+After all done: enable “Merge & Download Final MP3”.
+“Merge” calls /merge_scene with scene_id, then plays final MP3.
+Welcome Audio on Page Load
+
+Hidden <audio id="welcomeAudio">.
+On window.load:
+Fetch /welcome_audio.
+Set welcomeAudio.src.
+Try welcomeAudio.play().
+If blocked, attach one‑time click handler to play on first user interaction.
+Error Display & Resilience
+
+Show clear messages for:
+API errors (error field).
+Missing characters/voices.
+Gemini quota exceeded (429): advise user to wait or use manual script.
+Deliverables:
+
+backend/templates/index.html with:
+Full JS logic as described.
+Welcome audio integration.
+Clear, step‑wise UX.
+
+
+Member D – QA, Performance & DevOps Lead
+Primary focus: Testing, performance profiling, GPU‑less constraints, environment & release process.
+
+Key responsibilities:
+
+Test Plan
+
+Define test cases for:
+Script analysis (text & audio) with:
+Single character scripts.
+Multi‑character scripts.
+Upload vs record voices.
+Short lines (e.g. “Hi.”) to ensure no repetition.
+Each supported dubbing language.
+Line‑by‑line accept/regenerate flow.
+Merge function.
+/welcome_audio behavior with/without global voice.
+Manual & Automated Tests
+
+Minimal unit tests for:
+parse_scene_script
+remove_simple_repetition
+normalize_language
+Integration tests (via Postman or pytest + FlaskClient) for:
+/ai_process_script with mock responses (to avoid burning Gemini quota).
+/tts_line and /merge_scene with stub TTS (for fast tests).
+Performance / CPU Constraints
+
+Measure:
+XTTS latency per line (short vs long).
+Whisper latency for common audio lengths.
+Document:
+Recommended limits (e.g. max script length, recommended number of lines).
+Tips: avoid regenerating lines too many times, etc.
+Environment & Setup Docs
+
+Clear step‑by‑step for:
+
+Installing Python 3.10, creating venv.
+Installing requirements (TTS, whisper, google-generativeai, pydub).
+Installing ffmpeg on Windows and setting PATH.
+Setting env var GEMINI_API_KEY.
+Provide a requirements.txt and simple run commands:
+
+{}bat:
+
+cd ai-dialogue-dubbing
+python -m venv venv
+venv\Scripts\activate
+pip install -r requirements.txt
+cd backend
+python app.py
+
+Deployment / Packaging (Local)
+
+Optionally:
+Create a simple batch script (run_server.bat) to simplify startup.
+Document how to run on another Windows machine (copy folder, install Python, etc.).
+Monitoring Gemini Usage
+
+Clarify:
+Free tier quota (e.g. 20 requests/day/model).
+Where to check usage & rate limits.
+Propose:
+Frontend warnings when 429 is encountered.
+Fallback flow: manual target‑language scripts when Gemini is out of quota.
+Deliverables:
+
+Test plan document.
+Basic unit/integration tests.
+Setup & run docs.
+Notes on Gemini quota limits & fallback usage.
+6. Phased Work Plan
+Phase 1 – Core Local TTS (Members A + B)
+
+XTTS engine working from a Python script.
+/tts endpoint + simple CLI tests.
+Phase 2 – Flask Backend & File Handling (A + B)
+
+Flask app skeleton.
+/set_voice, /tts, /set_character_voice, /characters.
+/welcome_audio route.
+Phase 3 – Script AI Layer (B + A)
+
+Whisper integration.
+Gemini integration for /ai_process_script and translate_text_to_language.
+JSON format stabilized.
+Phase 4 – Web UI v1 (C)
+
+index.html with four steps, basic AJAX calls.
+Single‑shot TTS for a line (no preview yet).
+Phase 5 – Line‑by‑Line UX & Preview (C + A + B)
+
+/tts_line + /merge_scene wired.
+Preview, Accept, Regenerate flow implemented.
+Normalization and speed adjust tuned.
+Phase 6 – QA, Polish & Docs (D + all)
+
+Test scripts across languages.
+Fix repetition on short lines.
+Improve messages for errors (e.g. Gemini 429).
+Final documentation.
+This division lets:
+
+A own the API surface and backend wiring,
+B own the AI/ML + audio quality,
+C own the end‑user experience in the browser,
+D ensure it’s all testable, reproducible, and usable on real machines.

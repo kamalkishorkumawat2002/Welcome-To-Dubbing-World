@@ -1,0 +1,727 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <title>WELCOME TO DUBBING WORLD</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 1000px;
+            margin: 20px auto;
+            padding: 10px;
+            background: #f7f7f7;
+        }
+        h1, h2, h3 {
+            text-align: left;
+        }
+        h1 {
+            text-align: center;
+        }
+        button {
+            margin-top: 6px;
+            margin-right: 6px;
+            padding: 6px 12px;
+            font-size: 14px;
+        }
+        input[type="text"], select, textarea {
+            padding: 4px;
+            font-size: 14px;
+        }
+        textarea {
+            width: 100%;
+            min-height: 120px;
+            resize: vertical;
+        }
+        .section {
+            margin-bottom: 25px;
+            padding: 10px;
+            background: #ffffff;
+            border-radius: 4px;
+            box-shadow: 0 0 4px rgba(0,0,0,0.1);
+        }
+        .status {
+            margin-top: 4px;
+            font-size: 12px;
+            font-style: italic;
+            color: #444;
+        }
+        .char-block {
+            border: 1px solid #ddd;
+            margin: 8px 0;
+            padding: 8px;
+            border-radius: 4px;
+        }
+        .char-header {
+            font-weight: bold;
+            margin-bottom: 4px;
+        }
+        table {
+            border-collapse: collapse;
+            width: 100%;
+            margin-top: 8px;
+        }
+        table, th, td {
+            border: 1px solid #ddd;
+        }
+        th, td {
+            padding: 4px 6px;
+            font-size: 13px;
+        }
+        th {
+            background: #eee;
+        }
+        audio {
+            margin-top: 10px;
+            width: 100%;
+        }
+    </style>
+</head>
+<body>
+    <h1>WELCOME&nbsp;&nbsp;&nbsp;TO&nbsp;&nbsp;&nbsp;DUBBING&nbsp;&nbsp;&nbsp;WORLD</h1>
+
+    <!-- Hidden audio for welcome voice -->
+    <audio id="welcomeAudio" preload="auto"></audio>
+
+    <!-- STEP 1: Script input & AI understanding -->
+    <div class="section">
+        <h2>Step 1: Script (Text or Audio, Any Language)</h2>
+        <p>
+            Provide the scene script. It can be text OR an audio recording.
+            The AI (Gemini + Whisper) will:<br>
+            - understand the scene,<br>
+            - detect how many characters there are,<br>
+            - understand who speaks which parts (even multiple paragraphs),<br>
+            - translate everything into clear English,<br>
+            - produce a structured representation for dubbing.
+        </p>
+
+        <h3>Option A: Text script</h3>
+        <textarea id="textScriptInput" placeholder="Paste your script here (any language)."></textarea>
+
+        <h3>Option B: Audio script</h3>
+        <input type="file" id="audioScriptInput" accept="audio/*" />
+
+        <br>
+        <button id="analyzeScriptBtn">Analyze script with AI</button>
+        <div id="aiStatus" class="status"></div>
+    </div>
+
+    <!-- STEP 2: Characters & voice samples -->
+    <div class="section">
+        <h2>Step 2: Characters & Voice Samples</h2>
+        <p>
+            These are the characters the AI found in your scene.
+            For each one, record or upload a voice sample to define how they sound.
+        </p>
+        <div id="charStatus" class="status"></div>
+        <div id="charactersContainer"></div>
+    </div>
+
+    <!-- STEP 3: Dialogue lines (JSON-like script) -->
+    <div class="section">
+        <h2>Step 3: Dialogue Lines (Review & Adjust)</h2>
+        <p>
+            These are the English dialogue lines the AI extracted.
+            Each line is assigned to a character. You can edit text or change characters.
+        </p>
+        <div id="linesStatus" class="status"></div>
+        <div id="sceneLinesContainer"></div>
+    </div>
+
+    <!-- STEP 4: Dubbing & final merged MP3 -->
+    <div class="section">
+        <h2>Step 4: Dubbing & Final MP3 (Line by Line)</h2>
+        <p>Select target dubbing language:</p>
+        <select id="languageSelect">
+            <option value="en">English (en)</option>
+            <option value="hi">Hindi (hi)</option>
+            <option value="es">Spanish (es)</option>
+            <option value="de">German (de)</option>
+            <option value="te">Telugu (te)</option>
+            <option value="ta">Tamil (ta)</option>
+        </select>
+        <br>
+        <button id="startLineDubbingBtn">Start line-by-line dubbing</button>
+        <button id="mergeSceneBtn" disabled>Merge & Download Final MP3</button>
+        <div id="lineDubbingStatus" class="status"></div>
+
+        <div id="linePreviewContainer">
+            <p id="currentLineInfo"></p>
+            <audio id="linePreviewAudio" controls></audio>
+            <div>
+                <button id="acceptLineBtn" disabled>Accept this line</button>
+                <button id="regenLineBtn" disabled>Regenerate this line</button>
+            </div>
+        </div>
+
+        <h3>Final Merged Scene</h3>
+        <div id="finalStatus" class="status"></div>
+        <audio id="finalAudio" controls></audio>
+    </div>
+
+    <script>
+        // Global state
+        let aiCharacters = []; // [{id, name}]
+        let sceneLines = [];   // [{characterId, characterName, text}]
+
+        let mediaRecorder = null;
+        let recordedChunks = [];
+        let currentRecordingCharId = null;
+
+        let currentSceneId = null;
+        let currentLineIndex = 0;
+        let targetLanguage = "en";
+        let lineStatuses = []; // 'pending' | 'done'
+
+        const textScriptInput = document.getElementById('textScriptInput');
+        const audioScriptInput = document.getElementById('audioScriptInput');
+        const analyzeScriptBtn = document.getElementById('analyzeScriptBtn');
+        const aiStatus = document.getElementById('aiStatus');
+
+        const charStatus = document.getElementById('charStatus');
+        const charactersContainer = document.getElementById('charactersContainer');
+
+        const linesStatus = document.getElementById('linesStatus');
+        const sceneLinesContainer = document.getElementById('sceneLinesContainer');
+
+        const languageSelect = document.getElementById('languageSelect');
+        const startLineDubbingBtn = document.getElementById('startLineDubbingBtn');
+        const mergeSceneBtn = document.getElementById('mergeSceneBtn');
+        const lineDubbingStatus = document.getElementById('lineDubbingStatus');
+        const currentLineInfo = document.getElementById('currentLineInfo');
+        const linePreviewAudio = document.getElementById('linePreviewAudio');
+        const acceptLineBtn = document.getElementById('acceptLineBtn');
+        const regenLineBtn = document.getElementById('regenLineBtn');
+
+        const finalStatus = document.getElementById('finalStatus');
+        const finalAudio = document.getElementById('finalAudio');
+
+        // -----------------------------
+        // Render helpers
+        // -----------------------------
+        function renderCharacters() {
+            charactersContainer.innerHTML = "";
+
+            if (!aiCharacters || aiCharacters.length === 0) {
+                charStatus.textContent = "No characters yet. Run Step 1 first.";
+                return;
+            }
+
+            charStatus.textContent = "Set a voice sample (record or upload) for each character.";
+
+            aiCharacters.forEach(ch => {
+                const block = document.createElement('div');
+                block.className = 'char-block';
+                block.dataset.charId = ch.id;
+
+                block.innerHTML = `
+                    <div class="char-header">
+                        Character: <strong>${ch.name}</strong> (id: <code>${ch.id}</code>)
+                    </div>
+                    <label>Upload voice sample:
+                        <input type="file" class="char-voice-file" accept="audio/*" />
+                    </label>
+                    <button class="char-upload-btn">Upload</button>
+                    <br>
+                    <button class="char-record-btn">Record voice sample</button>
+                    <div class="status char-status"></div>
+                `;
+
+                charactersContainer.appendChild(block);
+            });
+
+            // Attach handlers
+            document.querySelectorAll('.char-upload-btn').forEach(btn => {
+                btn.addEventListener('click', onUploadCharVoice);
+            });
+            document.querySelectorAll('.char-record-btn').forEach(btn => {
+                btn.addEventListener('click', onRecordCharVoice);
+            });
+        }
+
+        function renderSceneLines() {
+            sceneLinesContainer.innerHTML = "";
+
+            if (!sceneLines || sceneLines.length === 0) {
+                linesStatus.textContent = "No lines yet. Run Step 1 first.";
+                return;
+            }
+
+            linesStatus.textContent = "Check that each line has the right character and text.";
+
+            const table = document.createElement('table');
+            const thead = document.createElement('thead');
+            thead.innerHTML = `
+                <tr>
+                    <th>#</th>
+                    <th>Character</th>
+                    <th>Text (English)</th>
+                </tr>
+            `;
+            table.appendChild(thead);
+
+            const tbody = document.createElement('tbody');
+
+            sceneLines.forEach((ln, idx) => {
+                const tr = document.createElement('tr');
+
+                const tdIdx = document.createElement('td');
+                tdIdx.textContent = String(idx + 1);
+                tr.appendChild(tdIdx);
+
+                const tdChar = document.createElement('td');
+                const select = document.createElement('select');
+                const defaultOpt = document.createElement('option');
+                defaultOpt.value = "";
+                defaultOpt.textContent = "-- choose --";
+                select.appendChild(defaultOpt);
+
+                aiCharacters.forEach(ch => {
+                    const opt = document.createElement('option');
+                    opt.value = ch.name;
+                    opt.textContent = ch.name;
+                    if (ln.characterName && ln.characterName.toLowerCase() === ch.name.toLowerCase()) {
+                        opt.selected = true;
+                    }
+                    select.appendChild(opt);
+                });
+
+                select.addEventListener('change', () => {
+                    ln.characterName = select.value;
+                });
+
+                tdChar.appendChild(select);
+                tr.appendChild(tdChar);
+
+                const tdText = document.createElement('td');
+                const ta = document.createElement('textarea');
+                ta.value = ln.text;
+                ta.style.width = "100%";
+                ta.style.height = "60px";
+                ta.addEventListener('input', () => {
+                    ln.text = ta.value;
+                });
+                tdText.appendChild(ta);
+                tr.appendChild(tdText);
+
+                tbody.appendChild(tr);
+            });
+
+            table.appendChild(tbody);
+            sceneLinesContainer.appendChild(table);
+        }
+
+        // -----------------------------
+        // Step 1: Analyze script with AI (Gemini + Whisper)
+        // -----------------------------
+        analyzeScriptBtn.addEventListener('click', async () => {
+            aiStatus.textContent = "";
+            aiCharacters = [];
+            sceneLines = [];
+            renderCharacters();
+            renderSceneLines();
+
+            const text = (textScriptInput.value || "").trim();
+            const file = audioScriptInput.files[0] || null;
+
+            if (!text && !file) {
+                aiStatus.textContent = "Please provide either text script or audio script.";
+                return;
+            }
+
+            const formData = new FormData();
+            if (file) {
+                formData.append('script_audio', file);
+            } else {
+                formData.append('text_script', text);
+            }
+
+            aiStatus.textContent = "Analyzing script with AI (Gemini + Whisper)... This may be slow.";
+            analyzeScriptBtn.disabled = true;
+
+            try {
+                const resp = await fetch('/ai_process_script', {
+                    method: 'POST',
+                    body: formData,
+                });
+
+                if (!resp.ok) {
+                    let msg = 'Server error.';
+                    try {
+                        const data = await resp.json();
+                        if (data.error) msg = data.error + (data.model ? ` (model: ${data.model})` : '');
+                    } catch (e) {}
+                    aiStatus.textContent = 'Error: ' + msg;
+                    analyzeScriptBtn.disabled = false;
+                    return;
+                }
+
+                const data = await resp.json();
+                if (!data.characters || !Array.isArray(data.characters) || data.characters.length === 0) {
+                    aiStatus.textContent = 'AI result has no characters.';
+                    return;
+                }
+                if (!data.lines || !Array.isArray(data.lines) || data.lines.length === 0) {
+                    aiStatus.textContent = 'AI result has no lines.';
+                    return;
+                }
+
+                aiCharacters = data.characters.map(ch => ({
+                    id: ch.id,
+                    name: ch.name,
+                }));
+
+                sceneLines = data.lines.map(ln => ({
+                    characterId: ln.character_id,
+                    characterName: ln.character_name || ln.character_id || "",
+                    text: ln.text_en || ln.text || "",
+                }));
+
+                aiStatus.textContent = `AI found ${aiCharacters.length} characters and ${sceneLines.length} dialogue lines.`;
+                renderCharacters();
+                renderSceneLines();
+            } catch (err) {
+                console.error(err);
+                aiStatus.textContent = 'Error talking to server.';
+            } finally {
+                analyzeScriptBtn.disabled = false;
+            }
+        });
+
+        // -----------------------------
+        // Step 2: Character voices
+        // -----------------------------
+        async function onUploadCharVoice(evt) {
+            const block = evt.target.closest('.char-block');
+            const charId = block.dataset.charId;
+            const statusEl = block.querySelector('.char-status');
+            const fileInput = block.querySelector('.char-voice-file');
+
+            const char = aiCharacters.find(c => c.id === charId);
+            if (!char) {
+                statusEl.textContent = 'Unknown character id.';
+                return;
+            }
+
+            const file = fileInput.files[0];
+            if (!file) {
+                statusEl.textContent = 'Please choose a voice sample file.';
+                return;
+            }
+
+            const formData = new FormData();
+            formData.append('character', char.name);
+            formData.append('voice', file);
+
+            statusEl.textContent = 'Uploading voice sample...';
+
+            try {
+                const resp = await fetch('/set_character_voice', {
+                    method: 'POST',
+                    body: formData,
+                });
+
+                if (!resp.ok) {
+                    let msg = 'Server error.';
+                    try {
+                        const data = await resp.json();
+                        if (data.error) msg = data.error;
+                    } catch (e) {}
+                    statusEl.textContent = 'Error: ' + msg;
+                    return;
+                }
+
+                const data = await resp.json();
+                statusEl.textContent = data.message || 'Voice sample uploaded.';
+            } catch (err) {
+                console.error(err);
+                statusEl.textContent = 'Error sending voice sample to server.';
+            }
+        }
+
+        async function onRecordCharVoice(evt) {
+            const block = evt.target.closest('.char-block');
+            const charId = block.dataset.charId;
+            const statusEl = block.querySelector('.char-status');
+            const btn = evt.target;
+
+            const char = aiCharacters.find(c => c.id === charId);
+            if (!char) {
+                statusEl.textContent = 'Unknown character id.';
+                return;
+            }
+
+            if (!mediaRecorder || mediaRecorder.state === 'inactive') {
+                // Start recording for this character
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    mediaRecorder = new MediaRecorder(stream, { mimeType: 'audio/webm' });
+
+                    recordedChunks = [];
+                    currentRecordingCharId = charId;
+
+                    mediaRecorder.ondataavailable = (e) => {
+                        if (e.data.size > 0) {
+                            recordedChunks.push(e.data);
+                        }
+                    };
+
+                    mediaRecorder.onstop = async () => {
+                        statusEl.textContent = 'Processing recording and uploading...';
+
+                        const blob = new Blob(recordedChunks, { type: 'audio/webm' });
+                        const formData = new FormData();
+                        formData.append('character', char.name);
+                        formData.append('voice', blob, 'mic_sample.webm');
+
+                        try {
+                            const resp = await fetch('/set_character_voice', {
+                                method: 'POST',
+                                body: formData,
+                            });
+
+                            if (!resp.ok) {
+                                let msg = 'Server error.';
+                                try {
+                                    const data = await resp.json();
+                                    if (data.error) msg = data.error;
+                                } catch (e) {}
+                                statusEl.textContent = 'Error: ' + msg;
+                                return;
+                            }
+
+                            const data = await resp.json();
+                            statusEl.textContent = data.message || 'Recorded voice sample saved.';
+                        } catch (err) {
+                            console.error(err);
+                            statusEl.textContent = 'Error sending voice sample to server.';
+                        } finally {
+                            if (mediaRecorder && mediaRecorder.stream) {
+                                mediaRecorder.stream.getTracks().forEach(t => t.stop());
+                            }
+                            mediaRecorder = null;
+                            currentRecordingCharId = null;
+                            btn.textContent = 'Record voice sample';
+                        }
+                    };
+
+                    mediaRecorder.start();
+                    statusEl.textContent = 'Recording... click again to stop.';
+                    btn.textContent = 'Stop recording';
+                } catch (err) {
+                    console.error(err);
+                    statusEl.textContent = 'Could not access microphone. Check browser permissions.';
+                }
+            } else if (mediaRecorder.state === 'recording' && currentRecordingCharId === charId) {
+                mediaRecorder.stop();
+                statusEl.textContent = 'Stopping...';
+            } else {
+                statusEl.textContent = 'Already recording another character. Please stop that first.';
+            }
+        }
+
+        // -----------------------------
+        // Step 4: Line-by-line dubbing
+        // -----------------------------
+        async function dubCurrentLine() {
+            if (!sceneLines || sceneLines.length === 0) {
+                lineDubbingStatus.textContent = "No dialogue lines. Run Step 1 first.";
+                return;
+            }
+
+            // Skip any lines already marked done
+            while (currentLineIndex < sceneLines.length && lineStatuses[currentLineIndex] === 'done') {
+                currentLineIndex++;
+            }
+
+            if (currentLineIndex >= sceneLines.length) {
+                lineDubbingStatus.textContent = "All lines dubbed. You can now merge and download.";
+                mergeSceneBtn.disabled = false;
+                acceptLineBtn.disabled = true;
+                regenLineBtn.disabled = true;
+                currentLineInfo.textContent = "";
+                linePreviewAudio.src = "";
+                return;
+            }
+
+            const ln = sceneLines[currentLineIndex];
+            if (!ln.text || !ln.text.trim()) {
+                lineDubbingStatus.textContent = `Line ${currentLineIndex + 1} has empty text. Fix it in Step 3.`;
+                return;
+            }
+            if (!ln.characterName || !ln.characterName.trim()) {
+                lineDubbingStatus.textContent = `Line ${currentLineIndex + 1} has no character selected. Fix it in Step 3.`;
+                return;
+            }
+
+            lineDubbingStatus.textContent = `Dubbing line ${currentLineIndex + 1} of ${sceneLines.length}...`;
+            startLineDubbingBtn.disabled = true;
+            acceptLineBtn.disabled = true;
+            regenLineBtn.disabled = true;
+            mergeSceneBtn.disabled = true;
+
+            try {
+                const formData = new FormData();
+                formData.append('scene_id', currentSceneId);
+                formData.append('line_index', String(currentLineIndex));
+                formData.append('character', ln.characterName);
+                formData.append('text_en', ln.text);
+                formData.append('language', targetLanguage);
+
+                const resp = await fetch('/tts_line', {
+                    method: 'POST',
+                    body: formData,
+                });
+
+                if (!resp.ok) {
+                    let msg = 'Server error.';
+                    try {
+                        const data = await resp.json();
+                        if (data.error) msg = data.error;
+                    } catch (e) {}
+                    lineDubbingStatus.textContent = 'Error: ' + msg;
+                    acceptLineBtn.disabled = true;
+                    regenLineBtn.disabled = false;
+                    return;
+                }
+
+                const blob = await resp.blob();
+                const url = URL.createObjectURL(blob);
+                linePreviewAudio.src = url;
+                linePreviewAudio.play();
+
+                currentLineInfo.textContent =
+                    `Line ${currentLineIndex + 1}/${sceneLines.length} - ` +
+                    `${ln.characterName}: ${ln.text}`;
+
+                lineDubbingStatus.textContent =
+                    'Review this line. If it sounds good, click "Accept this line". Otherwise click "Regenerate this line".';
+                acceptLineBtn.disabled = false;
+                regenLineBtn.disabled = false;
+            } catch (err) {
+                console.error(err);
+                lineDubbingStatus.textContent = 'Error talking to server.';
+            }
+        }
+
+        startLineDubbingBtn.addEventListener('click', () => {
+            if (!sceneLines || sceneLines.length === 0) {
+                lineDubbingStatus.textContent = "No dialogue lines. Run Step 1 first.";
+                return;
+            }
+
+            for (let i = 0; i < sceneLines.length; i++) {
+                const ln = sceneLines[i];
+                if (!ln.text || !ln.text.trim()) {
+                    lineDubbingStatus.textContent = `Line ${i + 1} has empty text. Fix it in Step 3.`;
+                    return;
+                }
+                if (!ln.characterName || !ln.characterName.trim()) {
+                    lineDubbingStatus.textContent = `Line ${i + 1} has no character selected. Fix it in Step 3.`;
+                    return;
+                }
+            }
+
+            currentSceneId = String(Date.now());
+            currentLineIndex = 0;
+            targetLanguage = languageSelect.value || "en";
+            lineStatuses = new Array(sceneLines.length).fill('pending');
+
+            lineDubbingStatus.textContent = "Starting line-by-line dubbing...";
+            finalStatus.textContent = "";
+            finalAudio.src = "";
+            mergeSceneBtn.disabled = true;
+
+            dubCurrentLine();
+        });
+
+        acceptLineBtn.addEventListener('click', () => {
+            if (currentLineIndex < lineStatuses.length) {
+                lineStatuses[currentLineIndex] = 'done';
+            }
+            acceptLineBtn.disabled = true;
+            regenLineBtn.disabled = true;
+            currentLineIndex += 1;
+            dubCurrentLine();
+        });
+
+        regenLineBtn.addEventListener('click', () => {
+            acceptLineBtn.disabled = true;
+            regenLineBtn.disabled = true;
+            dubCurrentLine();
+        });
+
+        mergeSceneBtn.addEventListener('click', async () => {
+            if (!currentSceneId) {
+                finalStatus.textContent = "No scene in progress. Start line-by-line dubbing first.";
+                return;
+            }
+
+            if (lineStatuses.some(s => s !== 'done')) {
+                finalStatus.textContent = "Not all lines have been accepted yet.";
+                return;
+            }
+
+            finalStatus.textContent = "Merging all lines into a single MP3...";
+            mergeSceneBtn.disabled = true;
+
+            try {
+                const formData = new FormData();
+                formData.append('scene_id', currentSceneId);
+
+                const resp = await fetch('/merge_scene', {
+                    method: 'POST',
+                    body: formData,
+                });
+
+                if (!resp.ok) {
+                    let msg = 'Server error.';
+                    try {
+                        const data = await resp.json();
+                        if (data.error) msg = data.error;
+                    } catch (e) {}
+                    finalStatus.textContent = 'Error: ' + msg;
+                    mergeSceneBtn.disabled = false;
+                    return;
+                }
+
+                const blob = await resp.blob();
+                const url = URL.createObjectURL(blob);
+                finalAudio.src = url;
+                finalAudio.play();
+                finalStatus.textContent = "Done! Playing merged dubbed scene MP3.";
+            } catch (err) {
+                console.error(err);
+                finalStatus.textContent = 'Error talking to server.';
+                mergeSceneBtn.disabled = false;
+            }
+        });
+
+        // -----------------------------
+        // Welcome audio on page load
+        // -----------------------------
+        window.addEventListener('load', async () => {
+            try {
+                const resp = await fetch('/welcome_audio');
+                if (!resp.ok) return;
+
+                const blob = await resp.blob();
+                const url = URL.createObjectURL(blob);
+                const welcomeAudio = document.getElementById('welcomeAudio');
+                welcomeAudio.src = url;
+
+                // Try autoplay; if blocked, play on first click
+                welcomeAudio.play().catch(() => {
+                    const handler = () => {
+                        welcomeAudio.play().catch(() => {});
+                        document.removeEventListener('click', handler);
+                    };
+                    document.addEventListener('click', handler);
+                });
+            } catch (e) {
+                console.error('Welcome audio error', e);
+            }
+        });
+    </script>
+</body>
+</html>
